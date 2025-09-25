@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Quick Video Recorder — Copy link to paste in survey</title>
+  <style>
+    body { font-family: system-ui, Arial; max-width:720px; margin:24px auto; padding:12px; }
+    video { width:100%; max-height:360px; background:#000; }
+    button { margin:6px 4px; padding:8px 12px; }
+    input[type=text] { width:100%; padding:8px; margin-top:8px; }
+    .small { font-size:0.9em; color:#555; }
+  </style>
+</head>
+<body>
+  <h2>Record a short video — paste the link back into the survey</h2>
+  <p class="small">Allow camera & mic when the browser asks. Best with Chrome/Edge/Firefox.</p>
+
+  <video id="preview" autoplay muted playsinline></video>
+  <div style="margin-top:8px;">
+    <button id="startBtn">Start</button>
+    <button id="stopBtn" disabled>Stop</button>
+    <button id="uploadBtn" disabled>Upload & Get Link</button>
+    <a id="downloadLink" style="display:none; margin-left:8px;">Download</a>
+  </div>
+
+  <h3>Result</h3>
+  <input type="text" id="resultLink" placeholder="Upload result will appear here — copy to survey" readonly>
+  <p class="small">If upload fails, use the Download link and upload that file manually to an anonymous host (then paste the URL here).</p>
+
+<script>
+(async () => {
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn  = document.getElementById('stopBtn');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const preview = document.getElementById('preview');
+  const resultLink = document.getElementById('resultLink');
+  const downloadLink = document.getElementById('downloadLink');
+
+  let stream;
+  let recorder;
+  let chunks = [];
+
+  startBtn.onclick = async () => {
+    resultLink.value = '';
+    downloadLink.style.display = 'none';
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      preview.srcObject = stream;
+      chunks = [];
+      recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus' });
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        downloadLink.href = url;
+        downloadLink.download = 'recording.webm';
+        downloadLink.textContent = 'Download .webm (if needed)';
+        downloadLink.style.display = 'inline-block';
+        uploadBtn.dataset.blob = 'ready';
+        uploadBtn.blob = blob;
+      };
+      recorder.start();
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      uploadBtn.disabled = true;
+    } catch (err) {
+      alert('Camera/mic access required: ' + err.message);
+    }
+  };
+
+  stopBtn.onclick = () => {
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      preview.srcObject = null;
+    }
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    uploadBtn.disabled = false;
+  };
+
+  uploadBtn.onclick = async () => {
+    uploadBtn.disabled = true;
+    resultLink.value = 'Uploading… please wait';
+    const blob = uploadBtn.blob;
+    if (!blob) { resultLink.value = 'No recording found — press Start first.'; uploadBtn.disabled = false; return; }
+
+    async function tryUpload(url, formField = 'file') {
+      const fd = new FormData();
+      fd.append(formField, blob, 'recording.webm');
+      const resp = await fetch(url, { method: 'POST', body: fd });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }
+
+    try {
+      const data = await tryUpload('https://file.io');
+      const link = data.link || data.url || (data.success && data.key ? ('https://file.io/' + data.key) : null);
+      if (link) {
+        resultLink.value = link;
+        navigator.clipboard?.writeText(link).catch(()=>{});
+        uploadBtn.disabled = false;
+        return;
+      } else { throw new Error('Upload OK but no link'); }
+    } catch (err1) {
+      console.warn('file.io upload failed:', err1);
+      try {
+        const data2 = await tryUpload('https://api.anonymousfiles.io/', 'file');
+        const link2 = data2.url || data2.data?.file?.url?.full;
+        if (link2) {
+          resultLink.value = link2;
+          navigator.clipboard?.writeText(link2).catch(()=>{});
+          uploadBtn.disabled = false;
+          return;
+        } else { throw new Error('no link from fallback'); }
+      } catch (err2) {
+        console.warn('fallback upload failed:', err2);
+        resultLink.value = 'Upload failed (CORS or host blocked). Use the Download link to save file and upload manually to a host, then paste URL here.';
+        uploadBtn.disabled = false;
+      }
+    }
+  };
+})();
+</script>
+</body>
+</html>
